@@ -1,0 +1,130 @@
+﻿html ChatWithAI/Views/Home/Index.cshtml
+@{
+    ViewData["Title"] = "Chat";
+}
+
+<div class="row">
+    <div class="col-md-8">
+        <div class="card">
+            <div class="card-header">
+                <h5 id="chat-title">Chat</h5>
+            </div>
+            <div class="card-body" style="height:60vh; overflow:auto;" id="chat-window">
+                <!-- messages will be injected here -->
+            </div>
+            <div class="card-footer">
+                <form id="message-form" onsubmit="return false;">
+                    <div class="input-group">
+                        <input id="message-input" class="form-control" placeholder="Type a message..." />
+                        <button id="send-btn" class="btn btn-primary">Send</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-md-4">
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <span>Previous Chats</span>
+                <button id="new-chat-btn" class="btn btn-sm btn-outline-primary">New</button>
+            </div>
+            <div class="list-group list-group-flush" id="sessions-list" style="max-height:80vh; overflow:auto;">
+                <!-- sessions -->
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        let currentSessionId = null;
+
+        async function fetchSessions() {
+            const res = await fetch('/api/chat/sessions');
+            const sessions = await res.json();
+            const list = document.getElementById('sessions-list');
+            list.innerHTML = '';
+            sessions.forEach(s => {
+                const item = document.createElement('button');
+                item.className = 'list-group-item list-group-item-action';
+                item.textContent = (s.title || 'Chat') + (s.lastMessage ? ' — ' + (s.lastMessage.length > 40 ? s.lastMessage.slice(0, 40) + '…' : s.lastMessage) : '');
+                item.onclick = () => loadSession(s.id, s.title);
+                list.appendChild(item);
+            });
+        }
+
+        async function createSession() {
+            const title = prompt('Chat title (optional):');
+            const res = await fetch('/api/chat/session', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ title })
+            });
+            const created = await res.json();
+            await fetchSessions();
+            loadSession(created.id, created.title);
+        }
+
+        async function loadSession(id, title) {
+            currentSessionId = id;
+            document.getElementById('chat-title').textContent = title || 'Chat';
+            const res = await fetch(`/api/chat/messages/${id}`);
+            const messages = await res.json();
+            const win = document.getElementById('chat-window');
+            win.innerHTML = '';
+            messages.forEach(m => {
+                const div = document.createElement('div');
+                div.className = m.role === 'user' ? 'text-end mb-2' : 'text-start mb-2';
+                div.innerHTML = `<small class="text-muted">${new Date(m.timestamp).toLocaleString()}</small><div class="p-2 ${m.role==='user' ? 'bg-primary text-white d-inline-block rounded' : 'bg-light d-inline-block rounded'}">${m.content}</div>`;
+                win.appendChild(div);
+            });
+            win.scrollTop = win.scrollHeight;
+        }
+
+        async function sendMessage() {
+            const input = document.getElementById('message-input');
+            const content = input.value.trim();
+            if (!content || !currentSessionId) return;
+            document.getElementById('send-btn').disabled = true;
+            await fetch('/api/chat/message', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ sessionId: currentSessionId, content })
+            });
+            input.value = '';
+            await loadSession(currentSessionId, document.getElementById('chat-title').textContent);
+            await fetchSessions();
+            document.getElementById('send-btn').disabled = false;
+        }
+
+        document.getElementById('new-chat-btn').addEventListener('click', createSession);
+        document.getElementById('send-btn').addEventListener('click', sendMessage);
+        document.getElementById('message-input').addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                sendMessage();
+            }
+        });
+
+        // initial load
+        (async () => {
+            await fetchSessions();
+            // auto-create a session if none exists
+            const res = await fetch('/api/chat/sessions');
+            const sessions = await res.json();
+            if (sessions.length > 0) {
+                loadSession(sessions[0].id, sessions[0].title);
+            } else {
+                const r = await fetch('/api/chat/session', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ title: 'Chat 1' })
+                });
+                const created = await r.json();
+                await fetchSessions();
+                loadSession(created.id, created.title);
+            }
+        })();
+    </script>
+}
